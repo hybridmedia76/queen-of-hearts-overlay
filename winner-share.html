@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Wildcats Queen of Hearts | Winner share</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#00ff00}
+body{display:flex;align-items:center;justify-content:center}
+#amount,#measure{font-family:"Roboto Condensed",Arial,Roboto,"Helvetica Neue",sans-serif;font-weight:700;font-style:normal;font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum" 1,"lnum" 1;line-height:1.12;letter-spacing:0;white-space:nowrap;color:#fff;user-select:none;text-align:center}
+#amount{font-size:1px}
+#measure{position:absolute;visibility:hidden;pointer-events:none;left:0;top:0}
+</style>
+</head>
+<body>
+<div id="amount" role="img" aria-label="Winner share: waiting for verified amount" data-status="connecting"></div>
+<span id="measure" aria-hidden="true"></span>
+<script>
+(()=>{
+'use strict';
+const FIELD='winnersShareCents', LABEL='Winner share';
+const API='https://wildcats-qoh-live.camdencountywildcatsqbclub.workers.dev/api/jackpot';
+const p=new URLSearchParams(location.search);
+function numberParam(k,def,min,max){const raw=p.get(k);if(raw===null||raw.trim()==='')return def;const n=Number(raw);return Number.isFinite(n)?Math.min(max,Math.max(min,n)):def;}
+const size=numberParam('size',420,60,900), duration=numberParam('duration',2400,0,6000);
+const repeat=numberParam('repeat',0,0,120), fps=20, staleLimit=900000;
+const precision=p.get('decimals')==='0'?0:2, hideStale=p.get('stale')==='hide';
+const named={white:'#FFFFFF',gold:'#F0C040',cyan:'#46EAFF'};
+const c=p.get('color')||'white';
+const color=Object.prototype.hasOwnProperty.call(named,c)?named[c]:/^[0-9a-f]{6}$/i.test(c)?'#'+c:'#FFFFFF';
+const el=document.getElementById('amount'), probe=document.getElementById('measure');
+// Do not allow green foreground: it would be removed by chroma key.
+el.style.color=color.toLowerCase()==='#00ff00'?'#FFFFFF':color;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+const whole=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:0,maximumFractionDigits:0});
+const exact=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
+// Even in whole-dollar mode, preserve fractional amounts rather than rounding a prize.
+const format=n=>(precision===0&&n%100===0?whole:exact).format(n/100);
+let snap=null,shown=null,failed=false,active=false,poll=null,abort=null,tickTimer=null,replayTimer=null,resizeTimer=null,expiryTimer=null,generation=0,disposed=false,fitKey='';
+const valid=n=>Number.isSafeInteger(n)&&n>=0;
+const fresh=()=>snap&&!failed&&!snap.stale&&Date.now()-snap.stamp<=staleLimit;
+function fit(){
+ if(!snap)return;
+ const w=document.documentElement.clientWidth,h=document.documentElement.clientHeight;
+ if(!w||!h)return;
+ // Use the target and current amount's longest shape, including cents, to avoid resizing on every count-up frame.
+ const sample=exact.format(Math.max(snap.value,shown||0)/100).replace(/[0-9]/g,'8');
+ const key=[w,h,size,sample].join('|');if(key===fitKey)return;fitKey=key;
+ const desired=Math.min(size*w/1920,h*.86/1.12);
+ probe.style.fontSize='100px';probe.textContent=sample;
+ const bounds=probe.getBoundingClientRect();
+ const next=Math.max(1,Math.min(desired,w*.94*100/Math.max(1,bounds.width),h*.88*100/Math.max(1,bounds.height)));
+ el.style.fontSize=next+'px';
+}
+function paint(n){shown=n;const text=n===null?'':format(n);if(el.textContent!==text)el.textContent=text;}
+function status(s){el.dataset.status=s;el.setAttribute('aria-label',LABEL+(snap?': '+format(snap.value):': unavailable')+' ('+s+')');}
+function stopAnimation(){generation++;clearTimeout(tickTimer);clearTimeout(replayTimer);tickTimer=replayTimer=null;}
+function planExpiry(){clearTimeout(expiryTimer);if(!snap||snap.stale)return;const remaining=snap.stamp+staleLimit-Date.now();if(remaining>=0)expiryTimer=setTimeout(()=>{if(!fresh())settle();},remaining+10);}
+function settle(){stopAnimation();if(!snap){paint(null);status(failed?'unavailable':'connecting');return;}const stale=!fresh();const expired=snap.stale||Date.now()-snap.stamp>staleLimit;paint(hideStale&&expired?null:snap.value);fit();status(stale?'last-verified':'current');}
+function scheduleReplay(){if(repeat>0&&duration>0&&!reduce.matches&&fresh()&&!document.hidden)replayTimer=setTimeout(()=>animate(0),Math.max(1000,repeat*1000-duration));}
+function animate(from){
+ stopAnimation();if(!fresh()||document.hidden||reduce.matches||duration===0){settle();return;}
+ const target=snap.value,token=generation,start=performance.now();
+ paint(from);fit();status('current');
+ function tick(){
+  if(token!==generation||disposed)return;
+  if(!fresh()||document.hidden||reduce.matches){settle();return;}
+  const t=Math.min(1,(performance.now()-start)/duration);
+  paint(Math.round(from+(target-from)*(1-Math.pow(1-t,2.5))));
+  if(t<1)tickTimer=setTimeout(tick,1000/fps);else{tickTimer=null;paint(target);scheduleReplay();}
+ }
+ tickTimer=setTimeout(tick,1000/fps);
+}
+function parse(raw){
+ const stamp=typeof raw?.lastUpdated==='string'?Date.parse(raw.lastUpdated):NaN;
+ if(raw?.available!==true||raw.currency!=='USD'||!valid(raw.jackpotCents)||!valid(raw.winnersShareCents)||raw.winnersShareCents>raw.jackpotCents||typeof raw.stale!=='boolean'||!Number.isFinite(stamp)||stamp>Date.now()+60000||snap&&stamp<snap.stamp)throw Error('Invalid or older jackpot snapshot');
+ return {value:raw[FIELD],stamp,stale:raw.stale||Date.now()-stamp>staleLimit};
+}
+async function refresh(){
+ if(disposed||active)return;active=true;
+ const controller=new AbortController();abort=controller;const timeout=setTimeout(()=>controller.abort(),8000);
+ try{
+  const r=await fetch(API,{cache:'no-store',credentials:'omit',signal:controller.signal});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const next=parse(await r.json());if(disposed)return;
+  if(next.stale)throw Error('API snapshot stale');
+  const old=snap,wasFresh=fresh(),from=shown;
+  snap=next;failed=false;planExpiry();fit();
+  if(!old){animate(0);}
+  else if(next.value<old.value){settle();scheduleReplay();}
+  else if(next.value!==old.value){animate(from===null?old.value:from);}
+  else if(!wasFresh||shown===null){settle();scheduleReplay();}
+  else status('current');
+ }catch(e){if(!disposed){failed=true;settle();console.warn('[QOH '+FIELD+']',e.message);}}
+ finally{clearTimeout(timeout);abort=null;active=false;}
+}
+function start(){if(disposed)return;if(poll===null)poll=setInterval(refresh,60000);refresh();}
+// Some hardware browser sources report themselves hidden while still being composited.
+// Keep the low-frequency network poll running; only suspend animation when hidden.
+document.addEventListener('visibilitychange',()=>{if(document.hidden)settle();else{refresh();if(fresh()&&tickTimer===null&&replayTimer===null)scheduleReplay();}});
+window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(fit,60);});
+if(reduce.addEventListener)reduce.addEventListener('change',()=>{if(reduce.matches)settle();else scheduleReplay();});
+window.addEventListener('pagehide',e=>{if(e.persisted){stopAnimation();clearInterval(poll);poll=null;return;}disposed=true;stopAnimation();clearInterval(poll);clearTimeout(expiryTimer);clearTimeout(resizeTimer);if(abort)abort.abort();});
+window.addEventListener('pageshow',e=>{if(e.persisted){settle();start();}});
+start();
+})();
+</script>
+</body>
+</html>
