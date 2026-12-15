@@ -3,135 +3,127 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Queen of Hearts Lower Third</title>
+  <title>Queen of Hearts Lower Third — Live</title>
   <style>
-    html, body {
-      width: 100%;
-      height: 100%;
-      margin: 0;
-      overflow: hidden;
-      background: transparent;
-    }
-
-    #queen-overlay {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    html, body { width:100%; height:100%; margin:0; overflow:hidden; background:transparent; }
+    #queen-overlay { position:fixed; bottom:0; left:0; display:block; width:100%; height:auto; }
   </style>
 </head>
 <body>
-  <!-- Edit data-jackpot to update both amounts. -->
-  <canvas id="queen-overlay" width="1920" height="180"
-          data-jackpot="16315.00" role="img"
-          aria-label="Queen of Hearts lower third"></canvas>
-
+  <!-- Keep this file beside the original banner PNG in the GitHub repository. -->
+  <canvas id="queen-overlay" width="1920" height="180" role="img" aria-label="Queen of Hearts: retrieving jackpot"></canvas>
   <script>
-    (() => {
-      const canvas = document.getElementById("queen-overlay");
-      const ctx = canvas.getContext("2d");
-      const jackpotCents = Math.round(
-        Number(canvas.dataset.jackpot.replace(/[,$\s]/g, "")) * 100
-      );
-
-      if (!Number.isSafeInteger(jackpotCents) || jackpotCents <= 0) {
-        console.error("Queen of Hearts: check the data-jackpot amount.");
-        return;
+  (() => {
+    'use strict';
+    const API = 'https://wildcats-qoh-live.camdencountywildcatsqbclub.workers.dev/api/jackpot';
+    const REFRESH = 60000, STALE = 15 * 60000, COUNT = 2400, CYCLE = 10000;
+    const canvas = document.getElementById('queen-overlay');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const base = document.createElement('canvas');
+    base.width=canvas.width; base.height=canvas.height;
+    const baseCtx=base.getContext('2d');
+    if (!baseCtx) return;
+    const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+    const cents=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
+    const validInt=n=>Number.isSafeInteger(n)&&n>=0;
+    let artReady=false, snapshot=null, failed=false, disposed=false, fetching=false;
+    let poll=null, cycle=null, frame=null, controller=null, abortTimer=null;
+    let lastPaint='', shownJ=null, shownS=null, generation=0;
+    const fresh=()=>snapshot&&!failed&&!snapshot.stale&&Date.now()-snapshot.stamp<=STALE;
+    function draw(j,s,note='') {
+      if(!artReady||disposed) return;
+      const share=s===null?'—':cents.format(s/100);
+      const jackpot=j===null?'—':((snapshot&&snapshot.j%100!==0)?cents:dollars).format(j/100);
+      const key=share+'|'+jackpot+'|'+note;
+      shownJ=j; shownS=s;
+      if(key===lastPaint) return;
+      lastPaint=key;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(base,0,0);
+      ctx.textAlign='right';ctx.textBaseline='alphabetic';
+      ctx.font='italic 900 66px "Arial Black", Arial, sans-serif';ctx.fillStyle='#f7fbff';
+      ctx.fillText(share,501,156,285);
+      ctx.font='italic 900 33px "Arial Black", Arial, sans-serif';ctx.fillStyle='#46eaff';
+      ctx.fillText(jackpot,629,162,115);
+      if(note){ctx.font='bold 11px Arial, sans-serif';ctx.fillStyle='#F0C040';ctx.fillText(note,501,169,285);}
+    }
+    function updateLabel(){
+      canvas.setAttribute('aria-label',snapshot?'Queen of Hearts jackpot '+cents.format(snapshot.j/100)+'. Winner’s share '+cents.format(snapshot.s/100)+(fresh()?'.':'. Last verified amounts; synchronization delayed.'):'Queen of Hearts: jackpot unavailable until verified.');
+    }
+    function stopAnimation(){generation++;if(frame!==null)cancelAnimationFrame(frame);if(cycle!==null)clearTimeout(cycle);frame=cycle=null;}
+    function settle(){stopAnimation();draw(snapshot?snapshot.j:null,snapshot?snapshot.s:null,snapshot?(fresh()?'':'LAST VERIFIED'):(failed?'DATA UNAVAILABLE':'CONNECTING'));updateLabel();}
+    function animate(fromJ,fromS){
+      stopAnimation();
+      if(!artReady||disposed||document.hidden||!fresh()||reduce.matches){settle();return;}
+      const token=generation, target=snapshot, started=performance.now();
+      let lastFrame=-Infinity;
+      draw(fromJ,fromS);
+      function tick(now){
+        if(token!==generation||disposed)return;
+        if(document.hidden||!fresh()||reduce.matches){settle();return;}
+        const p=Math.min(1,(now-started)/COUNT);
+        if(p===1||now-lastFrame>=1000/24){
+          const ease=1-Math.pow(1-p,2.6);
+          draw(Math.round(fromJ+(target.j-fromJ)*ease),Math.round(fromS+(target.s-fromS)*ease));lastFrame=now;
+        }
+        if(p<1)frame=requestAnimationFrame(tick);
+        else{frame=null;cycle=setTimeout(()=>{cycle=null;animate(0,0);},CYCLE-COUNT);}
       }
-
-      const shareCents = Math.round(jackpotCents / 2);
-      const jackpotDigits = jackpotCents % 100 === 0 ? 0 : 2;
-      function currencyFormat(digits) {
-        return new Intl.NumberFormat("en-US", {
-          style: "currency",
-          currency: "USD",
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits
-        });
+      frame=requestAnimationFrame(tick);
+    }
+    function parse(raw){
+      const stamp=typeof raw?.lastUpdated==='string'?Date.parse(raw.lastUpdated):NaN;
+      if(raw?.available!==true||raw.currency!=='USD'||!validInt(raw.jackpotCents)||!validInt(raw.winnersShareCents)||raw.winnersShareCents>raw.jackpotCents||typeof raw.stale!=='boolean'||!Number.isFinite(stamp)||stamp>Date.now()+60000)throw Error('Invalid jackpot response');
+      if(snapshot&&stamp<snapshot.stamp)throw Error('Older jackpot snapshot');
+      return {j:raw.jackpotCents,s:raw.winnersShareCents,stamp,stale:raw.stale};
+    }
+    async function refresh(){
+      if(fetching||disposed||document.hidden)return;
+      fetching=true;controller=new AbortController();
+      abortTimer=setTimeout(()=>controller.abort(),8000);
+      try{
+        const response=await fetch(API,{cache:'no-store',credentials:'omit',signal:controller.signal});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        const next=parse(await response.json());
+        if(disposed)return;
+        const previous=snapshot, wasFresh=fresh();
+        const changed=!previous||previous.j!==next.j||previous.s!==next.s;
+        snapshot=next;failed=false;updateLabel();
+        if(!fresh()||document.hidden||reduce.matches)settle();
+        else if(changed||!wasFresh||(frame===null&&cycle===null))animate(previous?(shownJ??previous.j):0,previous?(shownS??previous.s):0);
+      }catch(error){
+        if(!disposed){failed=true;settle();console.warn('Queen of Hearts jackpot refresh:',error.message);}
+      }finally{clearTimeout(abortTimer);abortTimer=null;controller=null;fetching=false;}
+    }
+    function start(){if(disposed||!artReady||document.hidden)return;if(poll===null)poll=setInterval(refresh,REFRESH);refresh();}
+    function suspend(){if(poll!==null)clearInterval(poll);poll=null;settle();}
+    function visibility(){if(document.hidden)suspend();else start();}
+    function cleanup(){disposed=true;stopAnimation();if(poll!==null)clearInterval(poll);if(abortTimer!==null)clearTimeout(abortTimer);if(controller)controller.abort();}
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',cleanup);
+    if(reduce.addEventListener)reduce.addEventListener('change',()=>{if(reduce.matches)settle();else if(!document.hidden&&fresh())animate(0,0);});
+    const art=new Image();
+    art.onerror=()=>{canvas.setAttribute('aria-label','Queen of Hearts: banner PNG unavailable');console.error('Queen of Hearts: check the banner PNG filename.');};
+    art.onload=()=>{
+      if(disposed)return;
+      baseCtx.imageSmoothingQuality='high';
+      const scale=base.width/art.naturalWidth;
+      const artHeight=art.naturalHeight*scale, artTop=base.height-artHeight;
+      baseCtx.drawImage(art,0,artTop,base.width,artHeight);
+      function restoreStrip(x,y,width,height){
+        baseCtx.clearRect(x,y,width,height);
+        baseCtx.drawImage(art,511/scale,(y-artTop)/scale,2/scale,height/scale,x,y,width,height);
       }
-
-      const shareFormat = currencyFormat(2);
-      const jackpotFormat = currencyFormat(jackpotDigits);
-      canvas.setAttribute("aria-label",
-        "Queen of Hearts jackpot " + jackpotFormat.format(jackpotCents / 100) +
-        ". Winner’s share " + shareFormat.format(shareCents / 100) + "."
-      );
-
-      const art = new Image();
-      art.onerror = () => {
-        console.error("Queen of Hearts: check the banner PNG filename.");
-      };
-
-      art.onload = () => {
-        const base = document.createElement("canvas");
-        base.width = canvas.width;
-        base.height = canvas.height;
-        const baseCtx = base.getContext("2d");
-        baseCtx.imageSmoothingQuality = "high";
-
-        const scale = base.width / art.naturalWidth;
-        const artHeight = art.naturalHeight * scale;
-        const artTop = base.height - artHeight;
-        baseCtx.drawImage(art, 0, artTop, base.width, artHeight);
-
-        function restoreStrip(x, y, width, height) {
-          baseCtx.clearRect(x, y, width, height);
-          baseCtx.drawImage(
-            art,
-            511 / scale, (y - artTop) / scale, 2 / scale, height / scale,
-            x, y, width, height
-          );
-        }
-
-        // Reserve the left 200 pixels for the GoStream badge.
-        restoreStrip(0, 0, 204, base.height);
-        restoreStrip(204, 95, 306, 76);
-        restoreStrip(510, 132, 124, 37);
-
-        ctx.textAlign = "right";
-        ctx.textBaseline = "alphabetic";
-        let previousShare = "";
-        let previousJackpot = "";
-
-        function draw(progress) {
-          const share = shareFormat.format(Math.round(shareCents * progress) / 100);
-          const jackpot = jackpotFormat.format(jackpotCents * progress / 100);
-
-          if (share === previousShare && jackpot === previousJackpot) return;
-          previousShare = share;
-          previousJackpot = jackpot;
-
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(base, 0, 0);
-          ctx.font = 'italic 900 66px "Arial Black", Arial, sans-serif';
-          ctx.fillStyle = "#f7fbff";
-          ctx.fillText(share, 501, 156, 285);
-          ctx.font = 'italic 900 33px "Arial Black", Arial, sans-serif';
-          ctx.fillStyle = "#46eaff";
-          ctx.fillText(jackpot, 629, 162, 115);
-        }
-
-        const countUpMs = 2400;
-        const cycleMs = 10000;
-        let start;
-
-        function animate(now) {
-          if (start === undefined) start = now;
-          const elapsed = (now - start) % cycleMs;
-          const progress = Math.min(1, elapsed / countUpMs);
-          draw(1 - Math.pow(1 - progress, 2.6));
-          requestAnimationFrame(animate);
-        }
-
-        requestAnimationFrame(animate);
-      };
-
-      art.src = "./Queen of Hearts jackpot lower third.png";
-    })();
+      // Original artwork and amount positions; preserve GoStream badge space.
+      restoreStrip(0,0,204,base.height);
+      restoreStrip(204,95,306,76);
+      restoreStrip(510,132,124,37);
+      artReady=true;settle();start();
+    };
+    art.src='./Queen of Hearts jackpot lower third.png';
+  })();
   </script>
 </body>
 </html>
-
