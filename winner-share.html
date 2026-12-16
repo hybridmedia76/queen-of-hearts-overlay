@@ -7,7 +7,7 @@
 <title>Wildcats Queen of Hearts | Winner share</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#00ff00}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent!important}
 body{display:flex;align-items:center;justify-content:center}
 #amount,#measure{font-family:"Roboto Condensed",Arial,Roboto,"Helvetica Neue",sans-serif;font-weight:700;font-style:normal;font-variant-numeric:tabular-nums lining-nums;font-feature-settings:"tnum" 1,"lnum" 1;line-height:1.12;letter-spacing:0;white-space:nowrap;color:#fff;user-select:none;text-align:center}
 #amount{font-size:1px}
@@ -24,14 +24,15 @@ const FIELD='winnersShareCents', LABEL='Winner share';
 const API='https://wildcats-qoh-live.camdencountywildcatsqbclub.workers.dev/api/jackpot';
 const p=new URLSearchParams(location.search);
 function numberParam(k,def,min,max){const raw=p.get(k);if(raw===null||raw.trim()==='')return def;const n=Number(raw);return Number.isFinite(n)?Math.min(max,Math.max(min,n)):def;}
+// Count up on load and replay every 15 seconds by default; URL settings can override both.
 const size=numberParam('size',420,60,900), duration=numberParam('duration',2400,0,6000);
-const repeat=numberParam('repeat',0,0,120), fps=20, staleLimit=900000;
+const repeat=numberParam('repeat',15,0,120), fps=20, staleLimit=900000;
 const precision=p.get('decimals')==='0'?0:2, hideStale=p.get('stale')==='hide';
 const named={white:'#FFFFFF',gold:'#F0C040',cyan:'#46EAFF'};
 const c=p.get('color')||'white';
 const color=Object.prototype.hasOwnProperty.call(named,c)?named[c]:/^[0-9a-f]{6}$/i.test(c)?'#'+c:'#FFFFFF';
 const el=document.getElementById('amount'), probe=document.getElementById('measure');
-// Do not allow green foreground: it would be removed by chroma key.
+// Retain the original foreground color guard.
 el.style.color=color.toLowerCase()==='#00ff00'?'#FFFFFF':color;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 const whole=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:0,maximumFractionDigits:0});
